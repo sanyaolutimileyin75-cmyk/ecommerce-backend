@@ -22,7 +22,7 @@ import { Product } from './models/Product.js';
 import { DeliveryOption } from './models/DeliveryOption.js';
 import { CartItem } from './models/CartItem.js';
 import { Order } from './models/Order.js';
-import './models/Admin.js'; // register Admin model with sequelize
+import './models/Admin.js';
 import './models/Category.js';
 import './models/Review.js';
 
@@ -41,12 +41,20 @@ const PORT = process.env.PORT || 3000;
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-// Middleware
-app.use(cors());
+// ===== CORS - allow any frontend to talk to this backend =====
+app.use(cors({
+  origin: '*',  // allows all origins - fine for public API
+  credentials: false
+}));
 app.use(express.json());
 
 // Serve images from the images folder
 app.use('/images', express.static(path.join(__dirname, 'images')));
+
+// Health check route (Render uses this to verify the server is alive)
+app.get('/api/health', (req, res) => {
+  res.json({ status: 'ok', message: 'Backend is running!' });
+});
 
 // Use routes
 app.use('/api/products', productRoutes);
@@ -61,16 +69,21 @@ app.use('/api/upload', uploadRoutes);
 app.use('/api/categories', categoryRoutes);
 app.use('/api/reviews', reviewRoutes);
 
-// Serve static files from the dist folder
+// Serve static files from the dist folder (if frontend is also built here)
 app.use(express.static(path.join(__dirname, 'dist')));
 
-// Catch-all route to serve index.html for any unmatched routes
+// Catch-all route - but ONLY for non-API paths
 app.get('*', (req, res) => {
+  // Don't catch API routes
+  if (req.path.startsWith('/api/')) {
+    return res.status(404).json({ error: 'API endpoint not found' });
+  }
+
   const indexPath = path.join(__dirname, 'dist', 'index.html');
   if (fs.existsSync(indexPath)) {
     res.sendFile(indexPath);
   } else {
-    res.status(404).send('index.html not found');
+    res.status(404).send('index.html not found - frontend not deployed here');
   }
 });
 
@@ -82,50 +95,66 @@ app.use((err, req, res, next) => {
 });
 /* eslint-enable no-unused-vars */
 
-// Sync database and load default data if none exist
-await sequelize.sync();
+// ===== Initialize database and start server =====
+async function startServer() {
+  try {
+    // Test the database connection
+    await sequelize.authenticate();
+    console.log('✓ Database connection established');
 
-const productCount = await Product.count();
-if (productCount === 0) {
-  const timestamp = Date.now();
+    // Sync database (creates tables if they don't exist)
+    await sequelize.sync();
+    console.log('✓ Database synced');
 
-  const productsWithTimestamps = defaultProducts.map((product, index) => ({
-    ...product,
-    createdAt: new Date(timestamp + index),
-    updatedAt: new Date(timestamp + index)
-  }));
+    // Seed default data if products table is empty
+    const productCount = await Product.count();
+    if (productCount === 0) {
+      const timestamp = Date.now();
 
-  const deliveryOptionsWithTimestamps = defaultDeliveryOptions.map((option, index) => ({
-    ...option,
-    createdAt: new Date(timestamp + index),
-    updatedAt: new Date(timestamp + index)
-  }));
+      const productsWithTimestamps = defaultProducts.map((product, index) => ({
+        ...product,
+        createdAt: new Date(timestamp + index),
+        updatedAt: new Date(timestamp + index)
+      }));
 
-  const cartItemsWithTimestamps = defaultCart.map((item, index) => ({
-    ...item,
-    createdAt: new Date(timestamp + index),
-    updatedAt: new Date(timestamp + index)
-  }));
+      const deliveryOptionsWithTimestamps = defaultDeliveryOptions.map((option, index) => ({
+        ...option,
+        createdAt: new Date(timestamp + index),
+        updatedAt: new Date(timestamp + index)
+      }));
 
-  const ordersWithTimestamps = defaultOrders.map((order, index) => ({
-    ...order,
-    createdAt: new Date(timestamp + index),
-    updatedAt: new Date(timestamp + index)
-  }));
+      const cartItemsWithTimestamps = defaultCart.map((item, index) => ({
+        ...item,
+        createdAt: new Date(timestamp + index),
+        updatedAt: new Date(timestamp + index)
+      }));
 
-  await Product.bulkCreate(productsWithTimestamps);
-  await DeliveryOption.bulkCreate(deliveryOptionsWithTimestamps);
-  await CartItem.bulkCreate(cartItemsWithTimestamps);
-  await Order.bulkCreate(ordersWithTimestamps);
+      const ordersWithTimestamps = defaultOrders.map((order, index) => ({
+        ...order,
+        createdAt: new Date(timestamp + index),
+        updatedAt: new Date(timestamp + index)
+      }));
 
-  console.log('Default data added to the database.');
+      await Product.bulkCreate(productsWithTimestamps);
+      await DeliveryOption.bulkCreate(deliveryOptionsWithTimestamps);
+      await CartItem.bulkCreate(cartItemsWithTimestamps);
+      await Order.bulkCreate(ordersWithTimestamps);
+
+      console.log('✓ Default products/orders seeded');
+    }
+
+    // Seed admin & categories (safe to run every time - they check first)
+    await seedDefaultAdmin();
+    await seedDefaultCategories();
+
+    // Start listening
+    app.listen(PORT, () => {
+      console.log(`🚀 Server is running on port ${PORT}`);
+    });
+  } catch (error) {
+    console.error('❌ Failed to start server:', error);
+    process.exit(1);
+  }
 }
 
-// Seed default admin (only creates if none exists)
-await seedDefaultAdmin();
-await seedDefaultCategories(); 
-
-// Start server
-app.listen(PORT, () => {
-  console.log(`Server is running on port ${PORT}`);
-});
+startServer();

@@ -1,7 +1,7 @@
 import jwt from 'jsonwebtoken';
 
 // Secret key used to sign tokens - in production, use environment variables
-export const JWT_SECRET = 'your-super-secret-key-change-this-in-production';
+export const JWT_SECRET = process.env.JWT_SECRET || 'dev-secret-change-in-production';
 
 // Middleware function to protect routes
 export function requireAuth(req, res, next) {
